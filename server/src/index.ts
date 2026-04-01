@@ -75,3 +75,98 @@ function broadcastQuestion(game: Game): void {
   };
   broadcast(getAllWsInGame(game), 'question', data);
 }
+
+function handleReg(ws: WebSocket, data: RegData): void {
+  const { name, password } = data;
+
+  let existing = users.get(name);
+  if (existing) {
+    if (existing.password !== password) {
+      send(ws, 'reg', { name, index: '', error: true, errorText: 'Wrong password' });
+      return;
+    }
+
+    existing.ws = ws;
+    wsToUser.set(ws, existing.index);
+    send(ws, 'reg', { name: existing.name, index: existing.index, error: false, errorText: '' });
+    return;
+  }
+
+  const index = String(userIdCounter++);
+  const user: User = { name, password, index, ws };
+  users.set(name, user);
+  wsToUser.set(ws, index);
+
+  send(ws, 'reg', { name, index, error: false, errorText: '' });
+}
+
+function handleCreateGame(ws: WebSocket, data: CreateGameData): void {
+  const user = getUserByWs(ws);
+  if (!user) {
+    send(ws, 'error', { message: 'Not registered' });
+    return;
+  }
+
+  const gameId = String(gameIdCounter++);
+  let code = generateCode();
+  while (gamesByCode.has(code)) code = generateCode();
+
+  const game: Game = {
+    id: gameId,
+    code,
+    hostId: user.index,
+    questions: data.questions,
+    players: [],
+    currentQuestion: -1,
+    status: 'waiting',
+    playerAnswers: new Map(),
+  };
+
+  games.set(gameId, game);
+  gamesByCode.set(code, gameId);
+
+  send(ws, 'game_created', { gameId, code });
+}
+
+function handleJoinGame(ws: WebSocket, data: JoinGameData): void {
+  const user = getUserByWs(ws);
+  if (!user) {
+    send(ws, 'error', { message: 'Not registered' });
+    return;
+  }
+
+  const gameId = gamesByCode.get(data.code.toUpperCase());
+  if (!gameId) {
+    send(ws, 'error', { message: 'Game not found' });
+    return;
+  }
+
+  const game = games.get(gameId);
+  if (!game) {
+    send(ws, 'error', { message: 'Game not found' });
+    return;
+  }
+
+  if (game.status !== 'waiting') {
+    send(ws, 'error', { message: 'Game already started' });
+    return;
+  }
+
+  if (game.players.some((p) => p.index === user.index)) {
+    send(ws, 'game_joined', { gameId });
+    return;
+  }
+
+  const player: Player = { name: user.name, index: user.index, score: 0, ws, hasAnswered: false };
+  game.players.push(player);
+
+  send(ws, 'game_joined', { gameId });
+
+  broadcast(getAllWsInGame(game), 'player_joined', {
+    playerName: user.name,
+    playerCount: game.players.length,
+  });
+
+  broadcastUpdatePlayers(game);
+}
+
