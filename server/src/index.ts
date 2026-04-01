@@ -288,3 +288,70 @@ function handleAnswer(ws: WebSocket, data: AnswerData): void {
   const allAnswered = game.players.every((p) => p.hasAnswered);
   if (allAnswered) endQuestion(game);
 }
+
+function handleDisconnect(ws: WebSocket): void {
+  const user = getUserByWs(ws);
+  if (!user) return;
+
+  wsToUser.delete(ws);
+  user.ws = undefined;
+
+  for (const game of games.values()) {
+    const idx = game.players.findIndex((p) => p.index === user.index);
+    if (idx !== -1) {
+      game.players.splice(idx, 1);
+      if (game.status === 'waiting') {
+        broadcastUpdatePlayers(game);
+      }
+      break;
+    }
+  }
+}
+
+wss.on('connection', (ws) => {
+  console.log('New client connected');
+
+  ws.on('message', (raw) => {
+    let msg: WSMessage;
+    try {
+      msg = JSON.parse(raw.toString()) as WSMessage;
+      if (typeof msg.data === 'string') {
+        msg.data = JSON.parse(msg.data);
+      }
+    } catch {
+      console.error('Invalid message format');
+      return;
+    }
+
+    switch (msg.type) {
+      case 'reg':
+        handleReg(ws, msg.data as RegData);
+        break;
+      case 'create_game':
+        handleCreateGame(ws, msg.data as CreateGameData);
+        break;
+      case 'join_game':
+        handleJoinGame(ws, msg.data as JoinGameData);
+        break;
+      case 'start_game':
+        handleStartGame(ws, msg.data as StartGameData);
+        break;
+      case 'answer':
+        handleAnswer(ws, msg.data as AnswerData);
+        break;
+      default:
+        console.warn(`Unknown message type: ${msg.type}`);
+    }
+  });
+
+  ws.on('close', () => {
+    console.log('Client disconnected');
+    handleDisconnect(ws);
+  });
+
+  ws.on('error', (err) => {
+    console.error('WebSocket error:', err);
+  });
+});
+
+console.log(`WebSocket server running on port ${PORT}`);
